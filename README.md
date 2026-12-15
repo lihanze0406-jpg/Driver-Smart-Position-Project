@@ -1,85 +1,139 @@
-# Rideshare Driver Demand Scout
+# Driver Position Assistant
 
-Driver Position Assistant is a Python and Streamlit prototype for rideshare drivers in New York City. A driver enters a starting taxi zone, planned date and time, shift length, repositioning radius, and platform preference. The app ranks nearby zones using historical Uber/Lyft pickup activity and driver payout data.
+**A Rideshare Driver Demand Scout for New York City**
 
-The project does not directly use Uber/Lyft data, however it uses public NYC Taxi & Limousine Commission (TLC) records through NYC Open Data.
+Driver Position Assistant is a Python and Streamlit prototype designed to help rideshare drivers make more informed decisions about where to position themselves before and during a planned shift. A driver enters a starting NYC taxi zone, planned date and time, shift length, repositioning radius, and preferred platform. The app then ranks nearby zones using historical Uber and Lyft trip activity and driver payout data from public New York City datasets.
 
-## What the app does
+The project is an independent educational prototype. It is not affiliated with, endorsed by, or connected to Uber or Lyft, and it does not access either platform's private APIs.
 
-- Ranks nearby NYC taxi zones for a planned shift.
-- Compares historical completed-trip activity for Uber, Lyft, or both.
-- Displays estimated average completed pickups, average driver pay per trip, tips per trip, and driver pay plus tips per passenger-trip hour.
-- Lets the driver prioritize ride-request activity, higher engaged-hour payout, or a balanced score.
-- Displays a chart and map when zone coordinates are available.
-- Includes synthetic demo data so the app can be explored without an internet connection.
+## Features
 
-## Important scope and data limitations
+- **Plan a shift:** Select a starting taxi zone, date, start time, shift length, repositioning radius, and platform preference.
+- **Compare platforms:** Analyze historical completed-trip activity for Uber, Lyft, or both.
+- **Rank pickup zones:** Identify nearby zones with stronger historical pickup activity and payout indicators.
+- **Compare earnings indicators:** Review average completed pickups, average driver pay per trip, tips per trip, and gross driver pay plus tips per passenger-trip hour.
+- **Choose a recommendation strategy:** Prioritize historical ride-request activity, higher engaged-hour payout, or a balanced score.
+- **Explore results:** Review rankings, charts, and a map when zone coordinates are available.
+- **Try demo mode:** Explore the interface with included synthetic data without an internet connection.
 
-The first version is **NYC-only** given the limitation of the data. If other data sources are found this porject can be expanded for other drivers' use outside of the NYC. 
+## Data Sources
 
-The TLC data describes recorded completed trips. It does not provide the number of drivers waiting in a zone, all unfulfilled/cancelled requests, live surge prices, or the driver's unpaid time waiting and driving to a pickup. Due to this, the project therefore reports a historical demand indicator and gross driver pay plus tips per passenger-trip (engaged) hour. It uses a 2025 weekday/hour average and does not separately adjust for holidays or seasonal patterns. This is not a true shift-level hourly wage, net income, or a guarantee of future earnings. Zone distances are straight-line distances between approximate zone centroids, not road distances.
+The application uses public NYC Open Data records; it does not require Uber or Lyft API credentials.
 
-## Data sources
+1. **[NYC TLC 2025 High Volume FHV Trip Data](https://data.cityofnewyork.us/d/nt46-nv3c)** — trip request and pickup timestamps, pickup taxi zones, provider license codes, driver pay, tips, and trip duration.
+2. **[NYC Taxi Zones](https://data.cityofnewyork.us/Transportation/NYC-Taxi-Zones/8meu-9t5y)** — taxi-zone names, borough information, and geographic boundaries.
+3. **[TLC High Volume FHV Trip Data Dictionary](https://www.nyc.gov/assets/tlc/downloads/pdf/data_dictionary_trip_records_hvfhs.pdf)** — definitions of the trip fields and provider codes. The data dictionary identifies `HV0003` as Uber and `HV0005` as Lyft.
 
-1. [NYC TLC 2025 High Volume FHV Trip Data](https://data.cityofnewyork.us/d/nt46-nv3c) — trip request time, pickup zone, provider license code, driver pay, tips, and trip duration.
-2. [NYC Taxi Zones](https://data.cityofnewyork.us/Transportation/NYC-Taxi-Zones/8meu-9t5y) — zone names, boroughs, and geographic boundaries.
-3. [TLC High Volume FHV Trip Data Dictionary](https://www.nyc.gov/assets/tlc/downloads/pdf/data_dictionary_trip_records_hvfhs.pdf) — identifies `HV0003` as Uber and `HV0005` as Lyft; defines `driver_pay`, `tips`, and trip timestamps.
+## Important Limitations
 
-The live mode asks NYC Open Data for grouped aggregates rather than downloading the full trip-level files. It normalizes yearly totals into average activity for a matching weekday/hour. The query uses passenger `request_datetime` as the demand-time proxy.
+- **Geographic scope:** The current version focuses on New York City because its data and taxi-zone geography are NYC-specific. Supporting other cities would require equivalent local trip and geographic datasets.
+- **Historical, not live, demand:** TLC records describe completed trips. They do not show all unfulfilled or cancelled requests, live surge pricing, or real-time demand.
+- **No driver-supply data:** The dataset does not report how many drivers are waiting in a zone or competing for requests.
+- **Gross, not net, earnings:** Driver pay plus tips per passenger-trip hour is an engaged-time indicator. It excludes unpaid waiting time, repositioning time, fuel, tolls, vehicle expenses, taxes, and other costs. It should not be interpreted as a driver's actual hourly wage or take-home income.
+- **Historical averages:** The first version uses historical weekday/hour averages and does not fully adjust for holidays, special events, weather, or seasonal changes.
+- **Approximate distance:** Repositioning distances are calculated from approximate taxi-zone centroids using straight-line distance, not actual driving routes or travel times.
+- **No guarantee:** Recommendations are statistical indicators based on historical observations. They do not guarantee a ride, a particular fare, or higher earnings.
 
 ## Requirements
 
 - Python 3.10 or newer
-- Internet access only for live NYC TLC mode
-- No API tokens, or credentials are required
+- Internet connection for live NYC TLC data mode
+- No Uber or Lyft API key or account credentials required
 
-## Setup (macOS / Linux)
+## Setup and Installation
+
+### Option A: Clone with GitHub Desktop (recommended for Windows users)
+
+1. Install and open [GitHub Desktop](https://desktop.github.com/).
+2. Select **File → Clone Repository**.
+3. Open the **URL** tab and enter:
+
+   `https://github.com/lihanze0406-jpg/Driver-Smart-Position-Project.git`
+
+4. Choose a local folder where you want to save the project, then click **Clone**.
+5. In GitHub Desktop, choose **Repository → Show in Explorer** to open the project folder.
+6. Open PowerShell in that folder and follow the Windows setup steps below.
+
+### Option B: Clone from PowerShell or a terminal
+
+First, navigate to the directory where you want to save the project. Then run:
 
 ```bash
-# 1. Open a terminal in the project folder
-cd shiftscout_driver_app
-
-# 2. Create a virtual environment
-python3 -m venv .venv
-
-# 3. Activate it
-source .venv/bin/activate
-
-# 4. Install dependencies
-python -m pip install --upgrade pip
-pip install -r requirements.txt
-
-# 5. Run the app
-streamlit run app.py
+git clone https://github.com/lihanze0406-jpg/Driver-Smart-Position-Project.git
+cd Driver-Smart-Position-Project
 ```
 
-## Setup (Windows PowerShell)
+### Windows PowerShell
+
+Run these commands from the project folder:
 
 ```powershell
-cd shiftscout_driver_app
+# Create a virtual environment
 py -m venv .venv
+
+# Activate the virtual environment
 .\.venv\Scripts\Activate.ps1
+
+# Install the required packages
 python -m pip install --upgrade pip
-pip install -r requirements.txt
-streamlit run app.py
+python -m pip install -r requirements.txt
+
+# Start the Streamlit application
+python -m streamlit run app.py
 ```
 
-Streamlit will print a local URL. Open it in a browser.
+If PowerShell blocks virtual-environment activation, allow it for the current PowerShell session only, then activate again:
 
-## Using the app
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+.\.venv\Scripts\Activate.ps1
+```
 
-1. Keep **Illustrative demo data** selected to test the interface offline. The included numbers are synthetic and must not be described as actual NYC market statistics.
-2. Select **Live NYC TLC public data** to retrieve the official aggregated 2025 trip records. This can take longer on the first run; the result is cached locally in Streamlit for 24 hours.
-3. Pick the starting zone, planned shift date, start time, shift duration, radius, and platform preference.
-4. Choose a recommendation priority and review the top-ranked pickup zones.
-5. Use the chart, map, and ranking table to understand why a zone ranks highly.
+Alternatively, you can run Streamlit without activating the environment:
 
-## Tests
+```powershell
+.\.venv\Scripts\python.exe -m streamlit run app.py
+```
+
+### macOS or Linux
+
+Run these commands from the project folder:
+
+```bash
+# Create and activate a virtual environment
+python3 -m venv .venv
+source .venv/bin/activate
+
+# Install the required packages
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+
+# Start the Streamlit application
+python -m streamlit run app.py
+```
+
+After the application starts, open the local URL printed in the terminal. It is usually `http://localhost:8501`.
+
+## Using the Application
+
+1. Select **Illustrative demo data** to explore the application without an internet connection. Demo values are synthetic and must not be presented as actual NYC market statistics.
+2. Select **Live NYC TLC public data** to retrieve historical records from NYC Open Data. The first live request may take longer because the app needs to retrieve and summarize the data.
+3. Enter your starting taxi zone, planned shift date and start time, shift duration, repositioning radius, and platform preference.
+4. Select the recommendation priority: ride-request activity, higher engaged-hour payout, or balanced.
+5. Review the recommended zones, comparison chart, map, and ranking table.
+
+## Running Tests
+
+From the project folder, with the virtual environment activated, run:
 
 ```bash
 python -m pytest -q
 ```
 
+## Future Development
+
+Potential improvements include incorporating additional public traffic data, better road-network travel distances, weather and special-event information, more recent trip records, and a more precise measure of driver supply. NYC DOT traffic counts could provide supplementary context about historical road activity, but vehicle counts should not be treated as rideshare demand or live congestion. Any traffic integration should be clearly separated from the TLC pickup-demand score unless a reliable geographic and time-based match is established.
+
 ## License
 
-This project is released under the MIT License; see `LICENSE`.
+This project is released under the MIT License. See the `LICENSE` file for details.
