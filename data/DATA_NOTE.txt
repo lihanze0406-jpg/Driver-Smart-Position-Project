@@ -1,0 +1,3 @@
+The files demo_zones.csv and demo_zone_hourly.csv contain synthetic, illustrative values generated for software demonstration.
+They are not actual NYC TLC records and must not be cited as real demand, fare, or earnings statistics.
+Use the Live NYC TLC public data option to retrieve official historical records.

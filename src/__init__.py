@@ -1,0 +1,1 @@
+"""ShiftSpot application package."""

@@ -1,0 +1,204 @@
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+import pandas as pd
+import plotly.express as px
+import streamlit as st
+
+from src.engine import build_recommendations
+from src.nyc_data import fetch_nyc_zones, fetch_tlc_summary
+
+APP_DIR = Path(__file__).resolve().parent
+DATA_DIR = APP_DIR / "data"
+
+st.set_page_config(page_title="ShiftSpot | Driver Demand Scout", page_icon="🚗", layout="wide")
+
+
+@st.cache_data(show_spinner=False, ttl=24 * 60 * 60)
+def cached_live_data(year: int):
+    """Cache public TLC data for one day to avoid repeat requests during a demo."""
+    summary = fetch_tlc_summary(year=year, provider="All apps")
+    zones = fetch_nyc_zones()
+    return summary, zones
+
+
+@st.cache_data(show_spinner=False)
+def load_demo_data():
+    summary = pd.read_csv(DATA_DIR / "demo_zone_hourly.csv")
+    zones = pd.read_csv(DATA_DIR / "demo_zones.csv")
+    zones["location_id"] = zones["location_id"].astype(str)
+    summary["location_id"] = summary["location_id"].astype(str)
+    return summary, zones
+
+
+st.title("🚗 ShiftSpot")
+st.subheader("A demand scout for rideshare drivers")
+st.write(
+    "Choose where you are starting, when you plan to drive, and how far you are willing "
+    "to reposition. ShiftSpot ranks nearby NYC taxi zones using historical Uber and Lyft trip activity."
+)
+
+with st.sidebar:
+    st.header("Plan your shift")
+    data_mode = st.radio("Data source", ["Illustrative demo data", "Live NYC TLC public data"], index=0)
+    if data_mode == "Live NYC TLC public data":
+        st.caption("Uses aggregated 2025 records from NYC Open Data. No Uber/Lyft credentials are needed.")
+        try:
+            with st.spinner("Loading public NYC TLC records and taxi zones..."):
+                summary, zones = cached_live_data(2025)
+            data_notice = "Live public NYC TLC 2025 trip data"
+        except Exception as exc:
+            st.error(f"Could not load the public dataset: {exc}")
+            st.info("Check your internet connection or switch to Illustrative demo data.")
+            st.stop()
+    else:
+        summary, zones = load_demo_data()
+        data_notice = "Synthetic demo data (for interface demonstration only)"
+
+    st.divider()
+    zone_labels = zones.apply(lambda row: f"{row['zone']} — {row['borough']}", axis=1).tolist()
+    label_to_id = dict(zip(zone_labels, zones["location_id"].astype(str)))
+    preferred_start = next((label for label in zone_labels if label.startswith("Midtown Center")), zone_labels[0])
+    selected_zone_label = st.selectbox("Starting area", zone_labels, index=zone_labels.index(preferred_start))
+    selected_zone_id = label_to_id[selected_zone_label]
+
+    planned_date = st.date_input("Planned driving date", value=date.today() + timedelta(days=1))
+    hour_options = list(range(24))
+    selected_hour = st.selectbox(
+        "Start time",
+        hour_options,
+        index=17,
+        format_func=lambda hour: datetime.strptime(str(hour), "%H").strftime("%I:00 %p"),
+    )
+    duration = st.slider("How long will you drive?", min_value=1, max_value=12, value=4, step=1)
+    radius = st.slider("Maximum repositioning radius (miles)", min_value=1, max_value=20, value=5, step=1)
+    provider = st.selectbox("Platform activity", ["All apps", "Uber", "Lyft"], index=0)
+    priority = st.selectbox(
+        "What matters most?",
+        ["Balanced", "More ride requests", "Higher gross pay per engaged hour"],
+        index=0,
+    )
+
+st.caption(f"**Data:** {data_notice}. Recommendations are based on historical patterns, not live supply or guaranteed earnings.")
+
+results = build_recommendations(
+    summary=summary,
+    zones=zones,
+    start_location_id=selected_zone_id,
+    target_date=planned_date,
+    start_hour=int(selected_hour),
+    duration_hours=int(duration),
+    radius_miles=float(radius),
+    provider=provider,
+    priority=priority,
+)
+
+if results.empty:
+    st.warning(
+        "No matching historical activity was found within the selected area and time window. "
+        "Try a wider radius, a longer shift, another start area, or a different platform."
+    )
+    st.stop()
+
+proximity_mode = results.attrs.get("proximity_mode", "nearby zones")
+if "fallback" in proximity_mode:
+    st.info("Zone coordinates were unavailable, so results are limited to the same borough rather than a mileage radius.")
+else:
+    st.caption("Nearby-area filter uses straight-line distances between approximate taxi-zone centroids, not driving distances.")
+
+top = results.iloc[0]
+col1, col2, col3, col4 = st.columns(4)
+col1.metric("Top recommended area", str(top["zone"]))
+col2.metric("Historical pickups", f"{top['expected_pickups_during_shift']:.1f}", help="Average completed pickups in this zone over the selected weekday/hour window.")
+col3.metric("Driver pay + tips / engaged hour", f"${top['gross_pay_per_engaged_hour']:.2f}", help="Historical payout per passenger-trip hour only; excludes waiting, repositioning, vehicle expenses, and unpaid time.")
+if pd.notna(top["distance_miles"]):
+    col4.metric("From your starting area", f"{top['distance_miles']:.1f} mi")
+else:
+    col4.metric("Search area", str(top["borough"]))
+
+st.markdown("### Best areas to position yourself")
+st.write(
+    f"For **{planned_date.strftime('%A, %B %d, %Y').replace(' 0', ' ')}**, starting at "
+    f"**{datetime.strptime(str(selected_hour), '%H').strftime('%I:00 %p')}** for **{duration} hour(s)**, "
+    f"ShiftSpot ranks areas using your selected strategy: **{priority.lower()}**."
+)
+
+chart_data = results.head(10).sort_values("opportunity_score", ascending=True)
+fig = px.bar(
+    chart_data,
+    x="opportunity_score",
+    y="zone",
+    color="borough",
+    orientation="h",
+    labels={"opportunity_score": "Relative opportunity score (0–100)", "zone": "Pickup zone", "borough": "Borough"},
+    hover_data={
+        "expected_pickups_during_shift": ":.1f",
+        "gross_pay_per_engaged_hour": ":$.2f",
+        "avg_driver_pay_per_trip": ":$.2f",
+        "distance_miles": ":.1f",
+        "opportunity_score": False,
+    },
+)
+fig.update_layout(height=420, margin=dict(l=10, r=10, t=20, b=10), xaxis_range=[0, 100])
+st.plotly_chart(fig, use_container_width=True)
+
+if results["latitude"].notna().any() and results["longitude"].notna().any():
+    st.markdown("### Recommended zones on the map")
+    map_data = results.head(15).dropna(subset=["latitude", "longitude"]).copy()
+    if not map_data.empty:
+        st.map(
+            map_data,
+            latitude="latitude",
+            longitude="longitude",
+            size="opportunity_score",
+            color="#2878B5",
+            zoom=10,
+        )
+
+st.markdown("### Ranking details")
+display = results.head(15)[[
+    "zone", "borough", "distance_miles", "expected_pickups_during_shift",
+    "avg_driver_pay_per_trip", "avg_tips_per_trip", "gross_pay_per_engaged_hour", "opportunity_score"
+]].rename(columns={
+    "zone": "Pickup zone",
+    "borough": "Borough",
+    "distance_miles": "Straight-line miles",
+    "expected_pickups_during_shift": "Avg. completed pickups",
+    "avg_driver_pay_per_trip": "Avg. driver pay / trip",
+    "avg_tips_per_trip": "Avg. tips / trip",
+    "gross_pay_per_engaged_hour": "Pay + tips / engaged hour",
+    "opportunity_score": "Relative score",
+})
+st.dataframe(
+    display.style.format({
+        "Straight-line miles": "{:.1f}",
+        "Avg. completed pickups": "{:.1f}",
+        "Avg. driver pay / trip": "${:.2f}",
+        "Avg. tips / trip": "${:.2f}",
+        "Pay + tips / engaged hour": "${:.2f}",
+        "Relative score": "{:.0f}",
+    }, na_rep="N/A"),
+    use_container_width=True,
+    hide_index=True,
+)
+
+with st.expander("How ShiftSpot calculates the recommendations"):
+    st.markdown(
+        """
+        1. **Historical demand:** Counts completed TLC high-volume app trips by pickup zone and the time the passenger requested the ride.
+        2. **Comparable time window:** Uses records from the same weekday and hour(s) in 2025. Each hourly count is normalized to an average matching weekday. This yearly average does not separately model holidays or seasonal effects.
+        3. **Driver payout:** Uses the TLC `driver_pay` field plus tips, averaged across completed trips.
+        4. **Earnings proxy:** Divides historical driver pay plus tips by passenger trip time. This is an *engaged-hour* measure, not a full shift/hourly wage estimate.
+        5. **Relative score:** Combines percentile ranks for pickup activity and engaged-hour payout. The selected priority changes the weights.
+        """
+    )
+
+st.warning(
+    "**Important limitation:** TLC trip files describe completed trips. They do not show all unfulfilled requests, "
+    "how many drivers were idle or competing in each zone, surge pricing at the moment, seasonal/holiday effects, or the time a driver spent waiting "
+    "and driving to a pickup. Therefore, ShiftSpot is a historical positioning aid—not a real-time dispatch tool, "
+    "profit guarantee, or personalized net-income forecast."
+)
+st.caption("Data source: NYC Taxi & Limousine Commission, 2025 High Volume FHV Trip Data and NYC Taxi Zones. See README for source links and methodology.")
