@@ -1,8 +1,8 @@
-# ShiftSpot — Rideshare Driver Demand Scout
+# Rideshare Driver Demand Scout
 
-ShiftSpot is a Python/Streamlit prototype for rideshare drivers in New York City. A driver enters a starting taxi zone, planned date and time, shift length, repositioning radius, and platform preference. The app ranks nearby zones using historical Uber/Lyft pickup activity and driver payout data.
+Driver Position Assistant is a Python and Streamlit prototype for rideshare drivers in New York City. A driver enters a starting taxi zone, planned date and time, shift length, repositioning radius, and platform preference. The app ranks nearby zones using historical Uber/Lyft pickup activity and driver payout data.
 
-**It does not use private Uber or Lyft APIs, login credentials, or API keys.** Its live-data mode uses public NYC Taxi & Limousine Commission (TLC) records through NYC Open Data.
+The project does not directly use Uber/Lyft data, however it uses public NYC Taxi & Limousine Commission (TLC) records through NYC Open Data.
 
 ## What the app does
 
@@ -15,9 +15,9 @@ ShiftSpot is a Python/Streamlit prototype for rideshare drivers in New York City
 
 ## Important scope and data limitations
 
-The first version is **NYC-only** because the public TLC dataset contains consistently structured city taxi-zone pickup records. It uses the complete 2025 High Volume FHV trip dataset.
+The first version is **NYC-only** given the limitation of the data. If other data sources are found this porject can be expanded for other drivers' use outside of the NYC. 
 
-The TLC data describes recorded completed trips. It does not provide the number of drivers waiting in a zone, all unfulfilled/cancelled requests, live surge prices, or the driver's unpaid time waiting and driving to a pickup. The app therefore reports a historical demand indicator and **gross driver pay plus tips per passenger-trip (engaged) hour**. It uses a 2025 weekday/hour average and does not separately adjust for holidays or seasonal patterns. This is not a true shift-level hourly wage, net income, or a guarantee of future earnings. Zone distances are straight-line distances between approximate zone centroids, not road distances.
+The TLC data describes recorded completed trips. It does not provide the number of drivers waiting in a zone, all unfulfilled/cancelled requests, live surge prices, or the driver's unpaid time waiting and driving to a pickup. Due to this, the project therefore reports a historical demand indicator and gross driver pay plus tips per passenger-trip (engaged) hour. It uses a 2025 weekday/hour average and does not separately adjust for holidays or seasonal patterns. This is not a true shift-level hourly wage, net income, or a guarantee of future earnings. Zone distances are straight-line distances between approximate zone centroids, not road distances.
 
 ## Data sources
 
@@ -31,7 +31,7 @@ The live mode asks NYC Open Data for grouped aggregates rather than downloading 
 
 - Python 3.10 or newer
 - Internet access only for live NYC TLC mode
-- No environment variables, API tokens, or credentials are required
+- No API tokens, or credentials are required
 
 ## Setup (macOS / Linux)
 
@@ -53,15 +53,6 @@ pip install -r requirements.txt
 streamlit run app.py
 ```
 
-## Optional setup with Anaconda
-
-```bash
-conda create -n shiftscout python=3.11 -y
-conda activate shiftscout
-pip install -r requirements.txt
-streamlit run app.py
-```
-
 ## Setup (Windows PowerShell)
 
 ```powershell
@@ -73,7 +64,7 @@ pip install -r requirements.txt
 streamlit run app.py
 ```
 
-Streamlit will print a local URL, usually `http://localhost:8501`. Open it in a browser.
+Streamlit will print a local URL. Open it in a browser.
 
 ## Using the app
 
@@ -88,61 +79,6 @@ Streamlit will print a local URL, usually `http://localhost:8501`. Open it in a 
 ```bash
 python -m pytest -q
 ```
-
-Tests use local synthetic fixtures and do not make network requests.
-
-## Project structure
-
-```text
-shiftscout_driver_app/
-├── app.py
-├── src/
-│   ├── __init__.py
-│   ├── engine.py
-│   └── nyc_data.py
-├── data/
-│   ├── demo_zones.csv
-│   └── demo_zone_hourly.csv
-├── tests/
-│   └── test_engine.py
-├── proposal.md
-├── investigation.md
-├── demo_script.md
-├── requirements.txt
-└── .github/workflows/tests.yml
-```
-
-## GitHub workflow for a student group
-
-The zip is a source-code package, not a pre-created GitHub repository. One group member should create a GitHub repository, extract these files, and push the project. To preserve authentic individual contributions, each member should work on a named feature branch, commit their own changes, and open a pull request for review. The included GitHub Actions workflow runs the tests on pushes and pull requests.
-
-Example first-time setup after creating an empty GitHub repository:
-
-```bash
-git init
-git add .
-git commit -m "Create ShiftSpot project scaffold"
-git branch -M main
-git remote add origin YOUR_GITHUB_REPOSITORY_URL
-git push -u origin main
-```
-
-Replace `YOUR_GITHUB_REPOSITORY_URL` with the repository URL from GitHub. Do not commit credentials or private data.
-
-## Quality and security
-
-- Secrets are not needed and no credentials are stored in the repository.
-- Data access and recommendation calculations are separated into modules.
-- Automated tests run locally and through GitHub Actions.
-- Live data is cached to reduce repeat external requests.
-
-## Suggested future improvements
-
-- Add current driver availability or supply data, if a legitimate public source becomes available.
-- Add traffic-aware road travel times to target zones.
-- Support other cities when comparable public trip data is available.
-- Let drivers enter their own expenses and calculate estimated net profit.
-- Incorporate driver-submitted observations while protecting privacy.
 
 ## License
 

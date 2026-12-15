@@ -1,4 +1,4 @@
-"""Public NYC TLC data accessors (no Uber or Lyft credentials required)."""
+"""Public NYC TLC data."""
 from __future__ import annotations
 
 import math
@@ -9,11 +9,12 @@ import requests
 TRIP_DATASET_ID = "nt46-nv3c"  # 2025 High Volume FHV Trip Data
 ZONE_DATASET_ID = "8meu-9t5y"  # NYC Taxi Zones
 BASE_URL = "https://data.cityofnewyork.us/resource"
-PROVIDERS = {"HV0003": "Uber", "HV0005": "Lyft"}
+PROVIDERS = {"HV0003": "Uber", "HV0005": "Lyft"} # Identify providers by license code
+
 
 
 def _weekday_occurrences(year: int, weekday_monday_zero: int) -> int:
-    """Count occurrences of a weekday in a calendar year."""
+    # Count occurrences of a weekday in a calendar year.
     first = pd.Timestamp(year=year, month=1, day=1)
     last = pd.Timestamp(year=year + 1, month=1, day=1)
     return int(sum(1 for day in pd.date_range(first, last - pd.Timedelta(days=1)) if day.weekday() == weekday_monday_zero))
@@ -21,11 +22,7 @@ def _weekday_occurrences(year: int, weekday_monday_zero: int) -> int:
 
 
 def fetch_provider_summary(year: int = 2025, license_code: str = "HV0003", timeout: int = 90) -> pd.DataFrame:
-    """Fetch one provider's historical average trips and payout by zone/weekday/hour.
-
-    The Socrata query aggregates on the server, avoiding a download of hundreds
-    of millions of individual records. The API is public and needs no app token.
-    """
+    # Fetch one provider's historical average trips and payout by zone/weekday/hour.
     if license_code not in PROVIDERS:
         raise ValueError("Only the Uber (HV0003) and Lyft (HV0005) records are supported.")
     start = f"{year}-01-01T00:00:00"
