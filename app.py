@@ -7,7 +7,14 @@ import plotly.express as px
 import streamlit as st
 
 from src.engine import build_recommendations
-from src.nyc_data import SocrataAPIError, fetch_nyc_zones, fetch_tlc_summary
+from src.nyc_data import (
+    SocrataAPIError,
+    SocrataTimeoutError,
+    SocrataTransportError,
+    fetch_nyc_zones,
+    fetch_provider_range,
+    fetch_tlc_summary,
+)
 
 
 st.set_page_config(
@@ -24,9 +31,35 @@ def cached_nyc_zones() -> pd.DataFrame:
 
 
 @st.cache_data(show_spinner=False, ttl=24 * 60 * 60)
+def cached_provider_range(
+    year: int, license_code: str, start_date_iso: date, end_date_iso: date
+) -> pd.DataFrame:
+    """Cache each successful provider/date-range query independently for 24h."""
+    return fetch_provider_range(
+        year=year,
+        license_code=license_code,
+        start_date=start_date_iso,
+        end_date=end_date_iso,
+    )
+
+
 def cached_tlc_summary(year: int, provider: str) -> pd.DataFrame:
-    """Cache aggregated official TLC data for one day per year/provider."""
-    return fetch_tlc_summary(year=year, provider=provider)
+    """Build the year summary while caching successful date ranges separately."""
+    progress_bar = st.progress(0, text="Preparing weekly NYC Open Data requests...")
+
+    def update_progress(completed: int, total: int, description: str) -> None:
+        progress_bar.progress(completed / total, text=description)
+
+    try:
+        return fetch_tlc_summary(
+            year=year,
+            provider=provider,
+            range_fetcher=cached_provider_range,
+            progress_callback=update_progress,
+            chunk_days=7,
+        )
+    finally:
+        progress_bar.empty()
 
 
 def show_data_error(exc: Exception) -> None:
@@ -35,13 +68,23 @@ def show_data_error(exc: Exception) -> None:
 
     if isinstance(exc, SocrataAPIError):
         if exc.status_code == 403:
-            st.info(
-                "The Socrata server refused this request (HTTP 403). An application token "
-                "may help with request throttling, but it cannot override an access restriction. "
-                "You can add a token in .streamlit/secrets.toml as described in "
-                "the API setup notes. If the 403 continues, try opening the API URL in a "
-                "browser or testing from another network."
-            )
+            message = str(exc).lower()
+            if "invalid app_token" in message:
+                st.info(
+                    "NYC Open Data rejected the application token being sent. The most likely "
+                    "cause is a placeholder value such as PASTE_YOUR_SOCRATA_APP_TOKEN_HERE "
+                    "in .streamlit/secrets.toml. Delete that token line or set the value to an "
+                    "empty string, then restart ShiftSpot. A token is optional for reading "
+                    "public datasets; do not create one unless you need higher request limits."
+                )
+            else:
+                st.info(
+                    "The Socrata server refused this request (HTTP 403). First try removing "
+                    "SOCRATA_APP_TOKEN from .streamlit/secrets.toml and from your shell "
+                    "environment, because public NYC Open Data reads do not require a token. "
+                    "If it still fails without a token, test the URL in your browser or from "
+                    "another network; this may be a network or endpoint access restriction."
+                )
         elif exc.status_code == 429:
             st.info(
                 "The API is throttling requests (HTTP 429). Add a Socrata application token "
@@ -52,6 +95,31 @@ def show_data_error(exc: Exception) -> None:
                 "NYC Open Data may be temporarily unavailable. Please retry later; "
                 "ShiftSpot will not replace missing live data with sample data."
             )
+        elif isinstance(exc, SocrataTransportError):
+            st.info(
+                "NYC Open Data closed the TLS connection unexpectedly. ShiftSpot now "
+                "retries these SSL EOF failures and subdivides the affected date range. "
+                "If the error persists at a one-day range, test basic connectivity with "
+                "curl or a browser and try another network. This is not an invalid token "
+                "or a Python test failure. TLC also publishes official monthly Parquet "
+                "trip files that can be processed locally instead of using SODA aggregation."
+            )
+        elif isinstance(exc, SocrataTimeoutError) or "timed out" in str(exc).lower():
+            if "taxi zones geojson endpoint" in str(exc).lower():
+                st.info(
+                    "The timeout occurred while loading the NYC Taxi Zones reference, "
+                    "not while aggregating trip records. Check the GeoJSON endpoint in a "
+                    "browser or retry from another network."
+                )
+            else:
+                st.info(
+                    "The trip-data query timed out. ShiftSpot starts with seven-day date "
+                    "windows and automatically splits a slow window into smaller ranges, "
+                    "down to one day. Each successful range is cached independently for 24 "
+                    "hours, so retrying can reuse completed ranges. If a one-day query still "
+                    "times out, the API/network may be unable to serve this aggregation; "
+                    "try another network or use the official TLC downloadable trip files."
+                )
 
 
 st.title("🚗 ShiftSpot")
@@ -130,7 +198,7 @@ with st.sidebar:
 # The current application is deliberately anchored to 2025 historical records.
 DATA_YEAR = 2025
 try:
-    with st.spinner(f"Loading and aggregating official {DATA_YEAR} TLC trip data..."):
+    with st.spinner(f"Loading official {DATA_YEAR} TLC data in seven-day ranges (timeouts and TLS EOFs are retried and subdivided; completed ranges are cached)..."):
         summary = cached_tlc_summary(DATA_YEAR, provider)
 except Exception as exc:
     show_data_error(exc)
