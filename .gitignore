@@ -1,1 +1,9 @@
 .streamlit/secrets.toml
+
+# Large locally downloaded TLC data
+data/raw/tlc/
+data/processed/
+*.parquet
+
+# Private API credentials
+.streamlit/secrets.toml

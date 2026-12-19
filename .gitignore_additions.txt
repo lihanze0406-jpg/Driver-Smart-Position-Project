@@ -1,0 +1,6 @@
+# Add these lines to your existing .gitignore (merge; do not erase custom rules):
+data/raw/
+data/tmp/
+data/processed/*.parquet
+data/processed/*_metadata.json
+.streamlit/secrets.toml
