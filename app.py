@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
+from pathlib import Path
 
 import pandas as pd
 import plotly.express as px
@@ -16,6 +17,10 @@ from src.nyc_data import (
     fetch_tlc_summary,
 )
 
+APP_DIR = Path(__file__).resolve().parent
+DATA_DIR = APP_DIR / "data"
+DATA_YEAR = 2025
+CACHE_TTL_SECONDS = 24 * 60 * 60
 
 st.set_page_config(
     page_title="ShiftSpot | Driver Demand Scout",
@@ -24,17 +29,17 @@ st.set_page_config(
 )
 
 
-@st.cache_data(show_spinner=False, ttl=24 * 60 * 60)
+@st.cache_data(show_spinner=False, ttl=CACHE_TTL_SECONDS)
 def cached_nyc_zones() -> pd.DataFrame:
     """Cache the official NYC Taxi Zones lookup for one day."""
     return fetch_nyc_zones()
 
 
-@st.cache_data(show_spinner=False, ttl=24 * 60 * 60)
+@st.cache_data(show_spinner=False, ttl=CACHE_TTL_SECONDS)
 def cached_provider_range(
     year: int, license_code: str, start_date_iso: date, end_date_iso: date
 ) -> pd.DataFrame:
-    """Cache each successful provider/date-range query independently for 24h."""
+    """Cache each successful provider/date-range query independently for 24 hours."""
     return fetch_provider_range(
         year=year,
         license_code=license_code,
@@ -43,9 +48,44 @@ def cached_provider_range(
     )
 
 
+@st.cache_data(show_spinner=False)
+def load_demo_data() -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Load the included synthetic dataset for an offline product demonstration."""
+    summary_path = DATA_DIR / "demo_zone_hourly.csv"
+    zones_path = DATA_DIR / "demo_zones.csv"
+    missing_files = [str(path) for path in (summary_path, zones_path) if not path.is_file()]
+    if missing_files:
+        raise FileNotFoundError(
+            "Demo data files are missing: " + ", ".join(missing_files)
+            + ". Restore the complete data/ folder from the ShiftSpot demo package."
+        )
+
+    summary = pd.read_csv(summary_path, dtype={"location_id": "string"})
+    zones = pd.read_csv(zones_path, dtype={"location_id": "string"})
+
+    required_summary = {
+        "location_id", "provider", "weekday", "hour", "avg_trips",
+        "avg_driver_pay_total", "avg_tips_total", "avg_trip_seconds_total",
+    }
+    required_zones = {"location_id", "zone", "borough", "latitude", "longitude"}
+    missing_summary = required_summary - set(summary.columns)
+    missing_zones = required_zones - set(zones.columns)
+    if missing_summary or missing_zones:
+        details = []
+        if missing_summary:
+            details.append("demo trip summary missing: " + ", ".join(sorted(missing_summary)))
+        if missing_zones:
+            details.append("demo zone reference missing: " + ", ".join(sorted(missing_zones)))
+        raise ValueError("; ".join(details))
+
+    summary["location_id"] = summary["location_id"].astype(str)
+    zones["location_id"] = zones["location_id"].astype(str)
+    return summary, zones
+
+
 def cached_tlc_summary(year: int, provider: str) -> pd.DataFrame:
-    """Build the year summary while caching successful date ranges separately."""
-    progress_bar = st.progress(0, text="Preparing weekly NYC Open Data requests...")
+    """Build the live annual summary while caching successful date ranges separately."""
+    progress_bar = st.progress(0, text="Preparing seven-day NYC Open Data requests...")
 
     def update_progress(completed: int, total: int, description: str) -> None:
         progress_bar.progress(completed / total, text=description)
@@ -63,88 +103,132 @@ def cached_tlc_summary(year: int, provider: str) -> pd.DataFrame:
 
 
 def show_data_error(exc: Exception) -> None:
-    """Show an actionable error without switching to synthetic/demo data."""
+    """Show an actionable live-data error without silently substituting sample data."""
     st.error(f"ShiftSpot could not load the official NYC Open Data: {exc}")
 
-    if isinstance(exc, SocrataAPIError):
-        if exc.status_code == 403:
-            message = str(exc).lower()
-            if "invalid app_token" in message:
-                st.info(
-                    "NYC Open Data rejected the application token being sent. The most likely "
-                    "cause is a placeholder value such as PASTE_YOUR_SOCRATA_APP_TOKEN_HERE "
-                    "in .streamlit/secrets.toml. Delete that token line or set the value to an "
-                    "empty string, then restart ShiftSpot. A token is optional for reading "
-                    "public datasets; do not create one unless you need higher request limits."
-                )
-            else:
-                st.info(
-                    "The Socrata server refused this request (HTTP 403). First try removing "
-                    "SOCRATA_APP_TOKEN from .streamlit/secrets.toml and from your shell "
-                    "environment, because public NYC Open Data reads do not require a token. "
-                    "If it still fails without a token, test the URL in your browser or from "
-                    "another network; this may be a network or endpoint access restriction."
-                )
-        elif exc.status_code == 429:
+    if not isinstance(exc, SocrataAPIError):
+        return
+
+    if exc.status_code == 403:
+        message = str(exc).lower()
+        if "invalid app_token" in message:
             st.info(
-                "The API is throttling requests (HTTP 429). Add a Socrata application token "
-                "and allow the cached data to be reused rather than repeatedly clearing the cache."
+                "NYC Open Data rejected the application token. Remove the invalid or "
+                "placeholder SOCRATA_APP_TOKEN value. Public dataset reads do not require one."
             )
-        elif exc.status_code in (500, 502, 503, 504):
+        else:
             st.info(
-                "NYC Open Data may be temporarily unavailable. Please retry later; "
-                "ShiftSpot will not replace missing live data with sample data."
+                "NYC Open Data returned HTTP 403. Your connectivity tests showed that "
+                "the API was accessible with your VPN connected but rejected requests "
+                "without it. Connect your VPN and retry."
             )
-        elif isinstance(exc, SocrataTransportError):
+    elif exc.status_code == 429:
+        st.info(
+            "The API is throttling requests (HTTP 429). Avoid repeatedly clearing the "
+            "cache; a Socrata application token may also provide higher request limits."
+        )
+    elif exc.status_code in (500, 502, 503, 504):
+        st.info(
+            "NYC Open Data may be temporarily unavailable. Retry later or use Demo Mode "
+            "to demonstrate the application without relying on the API."
+        )
+    elif isinstance(exc, SocrataTransportError):
+        st.info(
+            "NYC Open Data closed the TLS connection unexpectedly. ShiftSpot retries "
+            "temporary connection failures and subdivides affected date ranges. If the "
+            "problem persists, use Demo Mode for your presentation."
+        )
+    elif isinstance(exc, SocrataTimeoutError) or "timed out" in str(exc).lower():
+        if "taxi zones geojson endpoint" in str(exc).lower():
             st.info(
-                "NYC Open Data closed the TLS connection unexpectedly. ShiftSpot now "
-                "retries these SSL EOF failures and subdivides the affected date range. "
-                "If the error persists at a one-day range, test basic connectivity with "
-                "curl or a browser and try another network. This is not an invalid token "
-                "or a Python test failure. TLC also publishes official monthly Parquet "
-                "trip files that can be processed locally instead of using SODA aggregation."
+                "The timeout occurred while loading the NYC Taxi Zones reference. "
+                "Retry the live source later, or choose Demo Mode for your presentation."
             )
-        elif isinstance(exc, SocrataTimeoutError) or "timed out" in str(exc).lower():
-            if "taxi zones geojson endpoint" in str(exc).lower():
-                st.info(
-                    "The timeout occurred while loading the NYC Taxi Zones reference, "
-                    "not while aggregating trip records. Check the GeoJSON endpoint in a "
-                    "browser or retry from another network."
-                )
-            else:
-                st.info(
-                    "The trip-data query timed out. ShiftSpot starts with seven-day date "
-                    "windows and automatically splits a slow window into smaller ranges, "
-                    "down to one day. Each successful range is cached independently for 24 "
-                    "hours, so retrying can reuse completed ranges. If a one-day query still "
-                    "times out, the API/network may be unable to serve this aggregation; "
-                    "try another network or use the official TLC downloadable trip files."
-                )
+        else:
+            st.info(
+                "The trip-data query timed out, including after it was reduced to a "
+                "one-day window. This can happen when the Socrata query service or "
+                "network path is slow. Previously completed ranges remain cached for "
+                "24 hours. Choose Demo Mode to continue presenting the app."
+            )
 
 
+# -----------------------------------------------------------------------------
+# App introduction and explicit data-source choice.
+# Demo Mode is the default so the application can be presented without an API call.
+# -----------------------------------------------------------------------------
 st.title("🚗 ShiftSpot")
 st.subheader("A demand scout for rideshare drivers")
 st.write(
     "Choose where you are starting, when you plan to drive, and how far you are willing "
     "to reposition. ShiftSpot ranks nearby NYC taxi zones using historical Uber and Lyft "
-    "trip activity from the official NYC Taxi & Limousine Commission dataset."
+    "trip activity and payout indicators."
 )
 
-# Load only the official taxi-zone lookup. There is deliberately no demo-data fallback.
-try:
-    with st.spinner("Loading official NYC Taxi Zone information..."):
-        zones = cached_nyc_zones()
-except Exception as exc:
-    show_data_error(exc)
-    st.stop()
+with st.sidebar:
+    st.header("Data source")
+    data_mode = st.radio(
+        "Choose how to run ShiftSpot",
+        ["Demo Mode — synthetic data", "Live NYC TLC data"],
+        index=0,
+        help=(
+            "Demo Mode works offline and is recommended for presentations. Live mode "
+            "retrieves official NYC TLC records and requires a working connection to NYC Open Data."
+        ),
+    )
+
+if data_mode == "Demo Mode — synthetic data":
+    try:
+        with st.spinner("Loading included demonstration dataset..."):
+            summary, zones = load_demo_data()
+    except Exception as exc:
+        st.error(f"ShiftSpot could not load its demo data: {exc}")
+        st.info(
+            "Make sure data/demo_zone_hourly.csv and data/demo_zones.csv are present "
+            "inside your project folder."
+        )
+        st.stop()
+    data_notice = "DEMO MODE — synthetic illustrative data"
+    st.warning(
+        "**DEMO MODE:** The pickup and payout values below are synthetic examples "
+        "created only to demonstrate ShiftSpot's interface and recommendation logic. "
+        "They are not actual NYC TLC statistics and should not be presented as real market data."
+    )
+else:
+    try:
+        with st.spinner("Loading official NYC Taxi Zone information..."):
+            zones = cached_nyc_zones()
+        if zones.empty:
+            raise ValueError("The official NYC Taxi Zones endpoint returned no records.")
+        with st.spinner(
+            f"Loading official {DATA_YEAR} TLC records in seven-day ranges. "
+            "Slow ranges are subdivided; successful ranges are cached for 24 hours..."
+        ):
+            summary = cached_tlc_summary(DATA_YEAR, "All apps")
+    except Exception as exc:
+        show_data_error(exc)
+        st.info(
+            "You can switch the Data source selector in the sidebar to "
+            "**Demo Mode — synthetic data**. The demo does not make any NYC Open Data requests."
+        )
+        st.stop()
+    if summary.empty:
+        st.error(
+            f"The NYC Open Data API returned no matching {DATA_YEAR} trip records. "
+            "Switch to Demo Mode to continue the demonstration."
+        )
+        st.stop()
 
 if zones.empty:
-    st.error("The official NYC Taxi Zones endpoint returned no records. ShiftSpot cannot continue.")
+    st.error("The selected data source did not return any taxi zones. ShiftSpot cannot continue.")
     st.stop()
 
+# -----------------------------------------------------------------------------
+# Driver inputs. These controls and all recommendation outputs work in both modes.
+# -----------------------------------------------------------------------------
 with st.sidebar:
+    st.divider()
     st.header("Plan your shift")
-    st.caption("Live data only: official NYC Open Data.")
 
     zone_labels = zones.apply(
         lambda row: f"{row['zone']} — {row['borough']}", axis=1
@@ -166,10 +250,9 @@ with st.sidebar:
         "Planned driving date",
         value=date.today() + timedelta(days=1),
     )
-    hour_options = list(range(24))
     selected_hour = st.selectbox(
         "Start time",
-        hour_options,
+        list(range(24)),
         index=17,
         format_func=lambda hour: datetime.strptime(str(hour), "%H").strftime("%I:00 %p"),
     )
@@ -177,43 +260,23 @@ with st.sidebar:
         "How long will you drive?", min_value=1, max_value=12, value=4, step=1
     )
     radius = st.slider(
-        "Maximum repositioning radius (miles)",
-        min_value=1,
-        max_value=20,
-        value=5,
-        step=1,
+        "Maximum repositioning radius (miles)", min_value=1, max_value=20, value=5, step=1
     )
-    provider = st.selectbox(
-        "Platform activity",
-        ["All apps", "Uber", "Lyft"],
-        index=0,
-        help="All apps combines Uber and Lyft records in the selected historical year.",
-    )
+    provider = st.selectbox("Platform activity", ["All apps", "Uber", "Lyft"], index=0)
     priority = st.selectbox(
         "What matters most?",
         ["Balanced", "More ride requests", "Higher gross pay per engaged hour"],
         index=0,
     )
 
-# The current application is deliberately anchored to 2025 historical records.
-DATA_YEAR = 2025
-try:
-    with st.spinner(f"Loading official {DATA_YEAR} TLC data in seven-day ranges (timeouts and TLS EOFs are retried and subdivided; completed ranges are cached)..."):
-        summary = cached_tlc_summary(DATA_YEAR, provider)
-except Exception as exc:
-    show_data_error(exc)
-    st.stop()
-
-if summary.empty:
-    st.error(
-        f"The NYC Open Data API returned no matching {DATA_YEAR} trip records for {provider}. "
-        "Try another platform selection or check the dataset availability."
-    )
-    st.stop()
+if data_mode == "Demo Mode — synthetic data":
+    data_notice = "DEMO MODE — synthetic illustrative data"
+else:
+    data_notice = f"Official NYC TLC {DATA_YEAR} historical trip records"
 
 st.caption(
-    f"**Data:** Official NYC TLC {DATA_YEAR} historical trip records ({provider}). "
-    "Recommendations are based on historical patterns, not live supply or guaranteed earnings."
+    f"**Data:** {data_notice}. Recommendations describe historical patterns, "
+    "not live driver supply or guaranteed earnings."
 )
 
 results = build_recommendations(
@@ -260,7 +323,7 @@ col3.metric(
     f"${top['gross_pay_per_engaged_hour']:.2f}",
     help=(
         "Historical payout per passenger-trip hour only; excludes waiting, repositioning, "
-        "vehicle expenses, and unpaid time."
+        "vehicle expenses, and unpaid time. In Demo Mode, values are synthetic."
     ),
 )
 if pd.notna(top["distance_miles"]):
@@ -359,28 +422,27 @@ st.dataframe(
 with st.expander("How ShiftSpot calculates the recommendations"):
     st.markdown(
         """
-        1. **Historical demand:** Counts completed NYC TLC high-volume app trips by pickup
-           zone and the time the passenger requested the ride.
-        2. **Comparable time window:** Uses records from the same weekday and hour(s) in
-           2025. Each hourly count is normalized to an average matching weekday. This yearly
-           average does not separately model holidays or seasonal effects.
-        3. **Driver payout:** Uses the TLC `driver_pay` field plus tips, averaged across
-           completed trips.
-        4. **Earnings proxy:** Divides historical driver pay plus tips by passenger trip
-           time. This is an *engaged-hour* measure, not a full shift/hourly wage estimate.
-        5. **Relative score:** Combines percentile ranks for pickup activity and engaged-hour
-           payout. The selected priority changes the weights.
+        1. **Historical demand:** Counts completed TLC high-volume app trips by pickup zone and the time the passenger requested the ride.
+        2. **Comparable time window:** Uses records from the same weekday and hour(s) in 2025. Each hourly count is normalized to an average matching weekday. This yearly average does not separately model holidays or seasonal effects.
+        3. **Driver payout:** Uses the TLC `driver_pay` field plus tips, averaged across completed trips. Demo Mode uses illustrative synthetic values.
+        4. **Earnings proxy:** Divides driver pay plus tips by passenger trip time. This is an *engaged-hour* measure, not a full shift/hourly wage estimate.
+        5. **Relative score:** Combines percentile ranks for pickup activity and engaged-hour payout. The selected priority changes the weights.
         """
     )
 
 st.warning(
-    "**Important limitation:** TLC trip files describe completed trips. They do not show "
-    "all unfulfilled requests, how many drivers were idle or competing in each zone, surge "
-    "pricing at the moment, seasonal/holiday effects, or the time a driver spent waiting "
-    "and driving to a pickup. Therefore, ShiftSpot is a historical positioning aid—not a "
-    "real-time dispatch tool, profit guarantee, or personalized net-income forecast."
+    "**Important limitation:** TLC trip files describe completed trips. They do not show all unfulfilled requests, "
+    "how many drivers were idle or competing in each zone, surge pricing at the moment, seasonal/holiday effects, "
+    "or the time a driver spent waiting and driving to a pickup. Therefore, ShiftSpot is a historical positioning aid—"
+    "not a real-time dispatch tool, profit guarantee, or personalized net-income forecast."
 )
-st.caption(
-    "Data source: NYC Taxi & Limousine Commission, 2025 High Volume FHV Trip Data and "
-    "NYC Taxi Zones. See README for source links and methodology."
-)
+if data_mode == "Demo Mode — synthetic data":
+    st.caption(
+        "Demo data note: all pickup, driver-pay, and tip values are synthetic examples "
+        "for showcasing the interface and recommendation logic. They are not actual NYC TLC data."
+    )
+else:
+    st.caption(
+        "Data source: NYC Taxi & Limousine Commission, 2025 High Volume FHV Trip Data and "
+        "NYC Taxi Zones. See README for source links and methodology."
+    )

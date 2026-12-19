@@ -162,10 +162,18 @@ def _get_json(
                 raise SocrataAPIError(f"{context}: Socrata returned invalid JSON: {exc}") from exc
         except SocrataAPIError:
             raise
+        except requests.exceptions.ReadTimeout as exc:
+            # Do not waste another full timeout retrying an expensive query.
+            # Let the adaptive fetcher immediately split the date range.
+            raise SocrataTimeoutError(
+                f"{context}: Socrata did not return the grouped result within "
+                f"{timeout[1]} seconds. ShiftSpot will retry using smaller "
+                "date ranges."
+            ) from exc
         except requests.exceptions.RequestException as exc:
             last_error = exc
             if attempt < MAX_RETRIES - 1:
-                # Brief backoff helps with transient CDN/proxy connection resets.
+                # Retry connection interruptions and other transient errors.
                 time.sleep(1.5 * (attempt + 1))
 
     if isinstance(last_error, requests.exceptions.ReadTimeout):
